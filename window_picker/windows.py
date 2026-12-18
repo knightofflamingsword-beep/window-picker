@@ -23,7 +23,6 @@ def list_windows(tree, current):
     """Возвращает [(con_id, X11 window id, подпись)] без текущего окна и меню."""
     result = []
     names = load_window_names()
-    live_ids = set()
 
     for node in walk(tree):
         if node.get("type") != "con" or node.get("window") is None:
@@ -31,8 +30,6 @@ def list_windows(tree, current):
 
         # X11 window id остаётся неизменным, пока живёт само окно.
         window_id = str(node["window"])
-        live_ids.add(window_id)
-
         if node["id"] == current:
             continue
         properties = node.get("window_properties") or {}
@@ -44,7 +41,14 @@ def list_windows(tree, current):
         title = names.get(window_id, node.get("name") or "")
         result.append((node["id"], window_id, title))
 
-    prune_window_names(live_ids)
+    # Получаем актуальное дерево уже под lock хранилища имён.
+    prune_window_names(
+        lambda: {
+            str(node["window"])
+            for node in walk(i3_json("get_tree"))
+            if node.get("type") == "con" and node.get("window") is not None
+        }
+    )
     return result
 
 

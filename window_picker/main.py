@@ -27,8 +27,10 @@ def run_windows_menu(mode):
     try:
         current = int(env_current) if env_current else None
     except ValueError:
-        notify("Некорректный WINDOW_PICKER_CURRENT; окно назначения не определено.")
-        return
+        current = None
+        if mode == "move":
+            notify("Некорректный WINDOW_PICKER_CURRENT; перемещение невозможно.")
+            return
 
     while True:
         windows = list_windows(i3_json("get_tree"), current)

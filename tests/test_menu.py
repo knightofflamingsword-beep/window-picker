@@ -68,5 +68,26 @@ class TerminalWidthTests(unittest.TestCase):
         self.assertEqual(truncate_columns("e\u0301x", 1), "e\u0301")
 
 
+
+class UnicodeCategoryWidthTests(unittest.TestCase):
+    def test_private_use_icons_and_spacing_marks_use_one_column(self):
+        self.assertEqual(text_width("\ue000"), 1)  # Co: Nerd Font/private use
+        self.assertEqual(text_width("\u0903"), 1)  # Mc: spacing combining mark
+        self.assertEqual(text_width("\u0378"), 1)  # Cn: unassigned code point
+
+    def test_nonspacing_marks_and_format_controls_use_zero_columns(self):
+        self.assertEqual(text_width("\u0301"), 0)  # Mn
+        self.assertEqual(text_width("\u0488"), 0)  # Me
+        self.assertEqual(text_width("\u200d"), 0)  # Cf: zero-width joiner
+
+
+class CompletionWhitespaceTests(unittest.TestCase):
+    def test_tab_completion_preserves_trailing_space(self):
+        self.assertEqual(complete_command("vim ", "gvim"), "gvim ")
+        completed = complete_command('"my app" --flag ', "my app")
+        self.assertTrue(completed.endswith(" "))
+        self.assertEqual(shlex.split(completed), ["my app", "--flag"])
+
+
 if __name__ == "__main__":
     unittest.main()

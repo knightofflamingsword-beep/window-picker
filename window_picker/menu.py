@@ -8,8 +8,12 @@ import unicodedata
 def character_width(character):
     """Приблизительная ширина символа в терминальных колонках."""
     category = unicodedata.category(character)
-    if category.startswith(("M", "C")):
+    if category in {"Mn", "Me", "Cf", "Cc", "Cs"}:
         return 0
+    # Private-use icons (Co), unassigned code points (Cn) and spacing
+    # combining marks (Mc) occupy a terminal column in the target fonts.
+    if category.startswith("C") or category == "Mc":
+        return 1
     return 2 if unicodedata.east_asian_width(character) in ("W", "F") else 1
 
 
@@ -80,7 +84,8 @@ def filter_indices(names, query, *, command_mode=False):
 def complete_command(query, name):
     """Заменяет первый argv-элемент, сохраняя аргументы и их quoting."""
     parts = shlex.split(query)
-    return shlex.join([name, *parts[1:]])
+    trailing_whitespace = query[len(query.rstrip()):]
+    return shlex.join([name, *parts[1:]]) + trailing_whitespace
 
 
 def accept(names, shown, sel, query, moved, command_mode):

@@ -3,9 +3,14 @@
 import fcntl
 import json
 import os
+import time
 from contextlib import contextmanager
 
 from .desktop import notify
+
+
+LOCK_TIMEOUT = 2.0
+LOCK_RETRY_INTERVAL = 0.05
 
 
 def window_names_path():
@@ -18,14 +23,28 @@ def window_names_path():
 
 @contextmanager
 def _locked_names_file():
-    """Блокирует операции чтения/изменения имён между процессами."""
+    """Блокирует операции изменения имён с ограниченным временем ожидания."""
     path = window_names_path()
     directory = os.path.dirname(path)
     os.makedirs(directory, mode=0o700, exist_ok=True)
     lock_fd = os.open(f"{path}.lock", os.O_CREAT | os.O_RDWR, 0o600)
 
     with os.fdopen(lock_fd, "r+") as lock_file:
-        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        deadline = time.monotonic() + LOCK_TIMEOUT
+        while True:
+            try:
+                fcntl.flock(
+                    lock_file.fileno(),
+                    fcntl.LOCK_EX | fcntl.LOCK_NB,
+                )
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"Хранилище имён окон заблокировано более {LOCK_TIMEOUT:g} с"
+                    )
+                time.sleep(LOCK_RETRY_INTERVAL)
+
         try:
             yield path
         finally:
@@ -33,24 +52,24 @@ def _locked_names_file():
 
 
 def _load_unlocked(path):
+    """Читает JSON; ошибки передаются вызывающему коду для уведомления после unlock."""
     try:
         with open(path, encoding="utf-8") as file:
             data = json.load(file)
-        if not isinstance(data, dict):
-            raise ValueError("ожидался JSON-объект")
-        return {
-            str(key): value
-            for key, value in data.items()
-            if isinstance(value, str) and value
-        }
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as error:
-        notify(f"Не удалось прочитать имена окон: {error}")
-        return {}
+
+    if not isinstance(data, dict):
+        raise ValueError("ожидался JSON-объект")
+    return {
+        str(key): value
+        for key, value in data.items()
+        if isinstance(value, str) and value
+    }
 
 
 def _save_unlocked(path, names):
+    """Атомарно сохраняет JSON; не вызывает внешние процессы под блокировкой."""
     temp_path = f"{path}.{os.getpid()}.tmp"
     try:
         fd = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -59,33 +78,21 @@ def _save_unlocked(path, names):
             file.write("\n")
         os.replace(temp_path, path)
         return True
-    except OSError as error:
+    except OSError:
         try:
             os.unlink(temp_path)
         except OSError:
             pass
-        notify(f"Не удалось сохранить имена окон: {error}")
-        return False
+        raise
 
 
 def load_window_names():
-    """Загружает словарь {X11 window id: пользовательское имя}."""
+    """Читает имена без lock-файла: безопасно для read-only конфигурации."""
     try:
-        with _locked_names_file() as path:
-            return _load_unlocked(path)
-    except OSError as error:
-        notify(f"Не удалось открыть хранилище имён окон: {error}")
+        return _load_unlocked(window_names_path())
+    except (OSError, ValueError) as error:
+        notify(f"Не удалось прочитать имена окон: {error}")
         return {}
-
-
-def save_window_names(names):
-    """Атомарно сохраняет имена окон."""
-    try:
-        with _locked_names_file() as path:
-            return _save_unlocked(path, names)
-    except OSError as error:
-        notify(f"Не удалось сохранить имена окон: {error}")
-        return False
 
 
 def rename_window(window_id, title):
@@ -99,22 +106,31 @@ def rename_window(window_id, title):
             else:
                 names.pop(key, None)
             return _save_unlocked(path, names)
-    except OSError as error:
+    except (OSError, ValueError) as error:
         notify(f"Не удалось сохранить имя окна: {error}")
         return False
 
 
-def prune_window_names(live_ids):
-    """Удаляет устаревшие записи под той же блокировкой, что и переименование."""
+def prune_window_names(get_live_ids):
+    """Удаляет устаревшие имена по свежему снимку i3 под той же блокировкой.
+
+    Функция get_live_ids вызывается уже после получения lock, поэтому параллельное
+    переименование нового окна не будет удалено по старому снимку дерева.
+    Очистка best-effort: read-only конфигурация не мешает открытию меню.
+    """
     try:
         with _locked_names_file() as path:
             names = _load_unlocked(path)
-            stale_ids = names.keys() - {str(value) for value in live_ids}
+            if not names:
+                return False
+
+            live_ids = {str(value) for value in get_live_ids()}
+            stale_ids = names.keys() - live_ids
             if not stale_ids:
                 return False
+
             for window_id in stale_ids:
                 names.pop(window_id, None)
             return _save_unlocked(path, names)
-    except OSError as error:
-        notify(f"Не удалось очистить имена окон: {error}")
+    except (OSError, ValueError):
         return False
