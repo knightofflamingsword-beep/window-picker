@@ -42,6 +42,10 @@ def menu(stdscr, title, names, *, command_mode=False, rename_enabled=False):
     """Возвращает индекс окна, команду argv, действие rename или None."""
     curses.start_color()
     curses.use_default_colors()
+    try:
+        curses.set_escdelay(25)
+    except (AttributeError, curses.error):
+        pass
     stdscr.bkgd(" ", curses.color_pair(0))
     stdscr.keypad(True)
 
