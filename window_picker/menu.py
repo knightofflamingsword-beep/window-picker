@@ -2,12 +2,42 @@
 
 import curses
 import shlex
+import unicodedata
+
+
+def character_width(character):
+    """Приблизительная ширина символа в терминальных колонках."""
+    category = unicodedata.category(character)
+    if category.startswith(("M", "C")):
+        return 0
+    return 2 if unicodedata.east_asian_width(character) in ("W", "F") else 1
+
+
+def text_width(text):
+    """Возвращает ширину строки в терминальных колонках."""
+    return sum(character_width(character) for character in text)
+
+
+def truncate_columns(text, max_columns):
+    """Обрезает строку по колонкам терминала, не разрезая широкие символы."""
+    if max_columns <= 0:
+        return ""
+
+    result = []
+    used = 0
+    for character in text:
+        width = character_width(character)
+        if used + width > max_columns:
+            break
+        result.append(character)
+        used += width
+    return "".join(result)
 
 
 def put(stdscr, y, text, width):
-    """addstr, который не падает на широких символах и краях экрана."""
+    """Выводит строку с учётом ширины символов и правого края экрана."""
     try:
-        stdscr.addstr(y, 0, text[: max(width - 1, 0)])
+        stdscr.addstr(y, 0, truncate_columns(text, max(width - 1, 0)))
     except curses.error:
         pass
 
@@ -21,19 +51,57 @@ def first_word(query):
         return words[0] if words else ""
 
 
+def filter_indices(names, query, *, command_mode=False):
+    """Возвращает индексы совпадений; команды сортирует по точности совпадения."""
+    flt = first_word(query) if command_mode else query
+    shown = [
+        index
+        for index, name in enumerate(names)
+        if flt.casefold() in name.casefold()
+    ]
+
+    if command_mode:
+        def rank(index):
+            name = names[index].casefold()
+            needle = flt.casefold()
+            if name == needle:
+                priority = 0
+            elif name.startswith(needle):
+                priority = 1
+            else:
+                priority = 2
+            return priority, name
+
+        shown.sort(key=rank)
+
+    return shown
+
+
+def complete_command(query, name):
+    """Заменяет первый argv-элемент, сохраняя аргументы и их quoting."""
+    parts = shlex.split(query)
+    return shlex.join([name, *parts[1:]])
+
+
 def accept(names, shown, sel, query, moved, command_mode):
     """Что вернуть по Enter: индекс окна, argv команды или None."""
     chosen = names[shown[sel]] if shown else None
     if not command_mode:
         return shown[sel] if shown else None
-    try:
-        argv = shlex.split(query)
-    except ValueError:
-        return None
+
+    argv = shlex.split(query)
     if argv:
-        # набрана часть имени (или выбрано стрелками) -> берём пункт из списка
-        if chosen and (moved or argv[0] not in names):
-            argv[0] = chosen
+        if chosen:
+            if moved:
+                argv[0] = chosen
+            else:
+                # Команды фильтруются без учёта регистра, но Linux запускает
+                # файл с точным регистром имени из PATH.
+                exact_name = next(
+                    (name for name in names if name.casefold() == argv[0].casefold()),
+                    None,
+                )
+                argv[0] = exact_name or chosen
         return argv
     return [chosen] if chosen else None
 
@@ -51,10 +119,10 @@ def menu(stdscr, title, names, *, command_mode=False, rename_enabled=False):
 
     query, sel, top, moved, insert = "", 0, 0, False, True
     renaming, rename_text = False, ""
+    status = ""
 
     while True:
-        flt = first_word(query) if command_mode else query
-        shown = [i for i, name in enumerate(names) if flt.casefold() in name.casefold()]
+        shown = filter_indices(names, query, command_mode=command_mode)
 
         sel = min(sel, max(len(shown) - 1, 0))
         height, width = stdscr.getmaxyx()
@@ -85,23 +153,31 @@ def menu(stdscr, title, names, *, command_mode=False, rename_enabled=False):
             put(stdscr, 1, message, width)
 
         if height > 1:
-            if renaming:
+            if status:
+                footer = status
+            elif renaming:
                 footer = "-- RENAME --  Enter сохранить  Esc отмена  Ctrl+u очистить"
             elif insert:
-                footer = "-- INSERT --  Esc обзор  Enter выбор  Tab дополнить"
+                footer = "-- INSERT --  Esc обзор  Enter выбор"
+                if command_mode:
+                    footer += "  Tab дополнить"
             else:
-                footer = "-- NORMAL --  j/k  l выбор  r имя  i поиск  g/G  q выход"
+                footer = "-- NORMAL --  j/k  l выбор"
+                if rename_enabled:
+                    footer += "  r имя"
+                footer += "  i поиск  g/G  q выход"
             put(stdscr, height - 1, footer, width)
 
         try:
             curses.curs_set(1 if insert or renaming else 0)
-            stdscr.move(0, min(len(prompt), max(width - 1, 0)))
+            stdscr.move(0, min(text_width(prompt), max(width - 1, 0)))
         except curses.error:
             pass
         stdscr.refresh()
 
         if renaming:
             key = stdscr.get_wch()
+            status = ""
             if key in ("\n", "\r") or key == curses.KEY_ENTER:
                 if shown:
                     return ("rename", shown[sel], rename_text)
@@ -118,6 +194,7 @@ def menu(stdscr, title, names, *, command_mode=False, rename_enabled=False):
 
         before = query
         key = stdscr.get_wch()
+        status = ""
 
         is_enter = (
             key in ("\n", "\r")
@@ -134,9 +211,13 @@ def menu(stdscr, title, names, *, command_mode=False, rename_enabled=False):
         )
 
         if is_enter:
-            result = accept(names, shown, sel, query, moved, command_mode)
-            if result is not None:
-                return result
+            try:
+                result = accept(names, shown, sel, query, moved, command_mode)
+            except ValueError as error:
+                status = f"Некорректная команда: {error}"
+            else:
+                if result is not None:
+                    return result
 
         elif is_down:
             sel = min(sel + 1, max(len(shown) - 1, 0))
@@ -155,8 +236,10 @@ def menu(stdscr, title, names, *, command_mode=False, rename_enabled=False):
                 query = ""
             elif key == "\t" and command_mode and shown:
                 name = names[shown[sel]]
-                _, separator, args = query.partition(" ")
-                query = name + (separator + args if separator else "")
+                try:
+                    query = complete_command(query, name)
+                except ValueError as error:
+                    status = f"Некорректная команда: {error}"
             elif isinstance(key, str) and key.isprintable():
                 query += key
 

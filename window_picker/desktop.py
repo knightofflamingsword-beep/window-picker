@@ -33,13 +33,18 @@ def center_pointer():
             check=True,
         )
         return True
-    except (FileNotFoundError, subprocess.CalledProcessError, KeyError, ValueError):
+    except (OSError, subprocess.CalledProcessError, KeyError, ValueError):
         return False
 
 
 def notify(message):
     """Показывает системное уведомление, если доступна notify-send."""
     try:
-        subprocess.run(["notify-send", "window-picker", message])
-    except FileNotFoundError:
+        subprocess.run(
+            ["notify-send", "window-picker", message],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            check=False,
+        )
+    except OSError:
         pass

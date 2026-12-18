@@ -1,7 +1,7 @@
 """Получение списка окон и операции с рабочими пространствами i3."""
 
 from .i3 import i3, i3_json
-from .window_names import load_window_names, save_window_names
+from .window_names import load_window_names, prune_window_names
 
 
 CLASS = "window-picker"
@@ -44,13 +44,7 @@ def list_windows(tree, current):
         title = names.get(window_id, node.get("name") or "")
         result.append((node["id"], window_id, title))
 
-    # Удаляем записи окон, которые уже закрыты, чтобы не копить мусор.
-    stale_ids = names.keys() - live_ids
-    if stale_ids:
-        for window_id in stale_ids:
-            names.pop(window_id, None)
-        save_window_names(names)
-
+    prune_window_names(live_ids)
     return result
 
 

@@ -1,14 +1,14 @@
 """Точка координации режимов window-picker."""
 
 import os
-import subprocess
 import sys
+import uuid
 
 import curses
 
 from .applications import run_app_menu
-from .desktop import center_pointer
-from .i3 import i3, i3_json
+from .desktop import center_pointer, notify
+from .i3 import I3Error, i3, i3_json
 from .windows import CLASS, focused_id, kick, list_windows
 from .menu import menu
 from .window_names import rename_window
@@ -24,7 +24,11 @@ TITLES = {
 def run_windows_menu(mode):
     """Показывает список окон и выполняет выбранное действие."""
     env_current = os.environ.get("WINDOW_PICKER_CURRENT", "")
-    current = int(env_current) if env_current else None
+    try:
+        current = int(env_current) if env_current else None
+    except ValueError:
+        notify("Некорректный WINDOW_PICKER_CURRENT; окно назначения не определено.")
+        return
 
     while True:
         windows = list_windows(i3_json("get_tree"), current)
@@ -51,10 +55,20 @@ def run_windows_menu(mode):
         selected = windows[result][0]
         if mode == "focus":
             i3(f"[con_id={selected}] focus")
-        elif current is not None:
-            i3(f"[con_id={current}] mark --add __i3_move_target")
-            i3(f"[con_id={selected}] move container to mark __i3_move_target")
+        elif mode == "move" and current is not None:
+            # Старый глобальный маркер мог остаться после предыдущей версии.
             i3("unmark __i3_move_target")
+            # Уникальная метка не позволит двум параллельным меню перепутать окна.
+            marker = f"__window_picker_move_{uuid.uuid4().hex}"
+            try:
+                i3(f"[con_id={current}] mark --add {marker}")
+                i3(f"[con_id={selected}] move container to mark {marker}")
+            finally:
+                # Даже при ошибке команды стараемся убрать временную метку.
+                try:
+                    i3(f"unmark {marker}")
+                except I3Error as error:
+                    notify(f"Не удалось удалить временную метку i3: {error}")
             i3(f"[con_id={current}] focus")
 
         center_pointer()
@@ -70,19 +84,24 @@ def open_menu(mode, current=None):
     )
     project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     launcher = os.path.join(project_root, "window-picker")
-    os.execvpe(
-        "alacritty",
-        [
+    try:
+        os.execvpe(
             "alacritty",
-            "--class", f"{CLASS},{CLASS}",
-            "--title", TITLES[mode],
-            "-e", sys.executable, launcher, mode,
-        ],
-        env,
-    )
+            [
+                "alacritty",
+                "--class", f"{CLASS},{CLASS}",
+                "--title", TITLES[mode],
+                "-e", sys.executable, launcher, mode,
+            ],
+            env,
+        )
+    except FileNotFoundError:
+        notify("Не найден Alacritty. Установи alacritty или проверь PATH.")
+    except OSError as error:
+        notify(f"Не удалось запустить Alacritty: {error}")
 
 
-def main():
+def _main():
     mode = sys.argv[1] if len(sys.argv) > 1 else "focus"
 
     if mode == "kick":
@@ -95,7 +114,7 @@ def main():
             f"Usage: {sys.argv[0]} [focus|move|kick|run]",
             file=sys.stderr,
         )
-        sys.exit(1)
+        raise SystemExit(1)
 
     if os.environ.get("WINDOW_PICKER_INNER"):
         if mode == "run":
@@ -113,3 +132,10 @@ def main():
     if not list_windows(tree, current):
         return
     open_menu(mode, current)
+
+
+def main():
+    try:
+        _main()
+    except I3Error as error:
+        notify(str(error))
