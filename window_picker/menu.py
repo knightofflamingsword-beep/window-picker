@@ -99,7 +99,7 @@ def rename_action(names, shown, sel, rename_text):
 
 
 def accept(names, shown, sel, query, moved, command_mode):
-    """Что вернуть по Enter: индекс окна, argv команды или None."""
+    """Что вернуть по Enter: индекс окна, команду argv или None."""
     chosen = names[shown[sel]] if shown else None
     if not command_mode:
         return shown[sel] if shown else None
@@ -110,13 +110,15 @@ def accept(names, shown, sel, query, moved, command_mode):
             if moved:
                 argv[0] = chosen
             else:
-                # Команды фильтруются без учёта регистра, но Linux запускает
-                # файл с точным регистром имени из PATH.
+                # Без явного выбора запускаем введённую команду, а не первый
+                # префиксный матч. Точное совпадение нормализуем по регистру,
+                # поскольку имена исполняемых файлов в PATH регистрозависимы.
                 exact_name = next(
                     (name for name in names if name.casefold() == argv[0].casefold()),
                     None,
                 )
-                argv[0] = exact_name or chosen
+                if exact_name is not None:
+                    argv[0] = exact_name
         return argv
     return [chosen] if chosen else None
 

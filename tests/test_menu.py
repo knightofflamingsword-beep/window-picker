@@ -39,6 +39,22 @@ class MenuCommandTests(unittest.TestCase):
             ["vim"],
         )
 
+    def test_enter_does_not_turn_a_prefix_into_another_command(self):
+        names = ["gio", "git"]
+        shown = filter_indices(names, "gi", command_mode=True)
+        self.assertEqual(
+            accept(names, shown, 0, "gi", False, True),
+            ["gi"],
+        )
+
+    def test_cursor_movement_selects_the_highlighted_prefix_match(self):
+        names = ["gio", "git"]
+        shown = filter_indices(names, "gi", command_mode=True)
+        self.assertEqual(
+            accept(names, shown, 1, "gi", True, True),
+            ["git"],
+        )
+
     def test_cursor_movement_selects_the_highlighted_command(self):
         names = ["gvim", "vim"]
         shown = filter_indices(names, "vim", command_mode=True)
@@ -78,7 +94,6 @@ class TerminalWidthTests(unittest.TestCase):
     def test_combining_marks_do_not_consume_columns(self):
         self.assertEqual(text_width("e\u0301"), 1)
         self.assertEqual(truncate_columns("e\u0301x", 1), "e\u0301")
-
 
 
 class UnicodeCategoryWidthTests(unittest.TestCase):

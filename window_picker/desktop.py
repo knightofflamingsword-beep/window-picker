@@ -38,13 +38,14 @@ def center_pointer():
 
 
 def notify(message):
-    """Показывает системное уведомление, если доступна notify-send."""
+    """Показывает уведомление; возвращает False, если это не удалось."""
     try:
-        subprocess.run(
+        result = subprocess.run(
             ["notify-send", "window-picker", message],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
         )
+        return result.returncode == 0
     except OSError:
-        pass
+        return False

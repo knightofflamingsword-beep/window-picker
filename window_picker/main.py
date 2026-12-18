@@ -21,16 +21,30 @@ TITLES = {
 }
 
 
+def report_error(message):
+    """Показывает ошибку уведомлением или резервно пишет её в stderr."""
+    if not notify(message):
+        print(f"window-picker: {message}", file=sys.stderr)
+
+
 def run_windows_menu(mode):
     """Показывает список окон и выполняет выбранное действие."""
     env_current = os.environ.get("WINDOW_PICKER_CURRENT", "")
+    if mode == "move" and not env_current:
+        report_error("Не задан WINDOW_PICKER_CURRENT; перемещение невозможно.")
+        raise SystemExit(1)
+
     try:
         current = int(env_current) if env_current else None
     except ValueError:
         current = None
         if mode == "move":
-            notify("Некорректный WINDOW_PICKER_CURRENT; перемещение невозможно.")
-            return
+            report_error("Некорректный WINDOW_PICKER_CURRENT; перемещение невозможно.")
+            raise SystemExit(1)
+
+    if mode == "move" and (current is None or current <= 0):
+        report_error("Некорректный WINDOW_PICKER_CURRENT; перемещение невозможно.")
+        raise SystemExit(1)
 
     while True:
         windows = list_windows(i3_json("get_tree"), current)
@@ -57,7 +71,7 @@ def run_windows_menu(mode):
         selected = windows[result][0]
         if mode == "focus":
             i3(f"[con_id={selected}] focus")
-        elif mode == "move" and current is not None:
+        elif mode == "move":
             # Старый глобальный маркер мог остаться после предыдущей версии.
             i3("unmark __i3_move_target")
             # Уникальная метка не позволит двум параллельным меню перепутать окна.
@@ -70,7 +84,7 @@ def run_windows_menu(mode):
                 try:
                     i3(f"unmark {marker}")
                 except I3Error as error:
-                    notify(f"Не удалось удалить временную метку i3: {error}")
+                    report_error(f"Не удалось удалить временную метку i3: {error}")
             i3(f"[con_id={current}] focus")
 
         center_pointer()
@@ -98,9 +112,9 @@ def open_menu(mode, current=None):
             env,
         )
     except FileNotFoundError:
-        notify("Не найден Alacritty. Установи alacritty или проверь PATH.")
+        report_error("Не найден Alacritty. Установи alacritty или проверь PATH.")
     except OSError as error:
-        notify(f"Не удалось запустить Alacritty: {error}")
+        report_error(f"Не удалось запустить Alacritty: {error}")
 
 
 def _main():
@@ -143,4 +157,5 @@ def main():
         # Ctrl+C is an ordinary cancellation; curses.wrapper restores the terminal.
         return
     except I3Error as error:
-        notify(str(error))
+        report_error(str(error))
+        raise SystemExit(1)

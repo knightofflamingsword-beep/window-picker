@@ -41,14 +41,14 @@ def list_windows(tree, current):
         title = names.get(window_id, node.get("name") or "")
         result.append((node["id"], window_id, title))
 
-    # Получаем актуальное дерево уже под lock хранилища имён.
-    prune_window_names(
-        lambda: {
-            str(node["window"])
-            for node in walk(i3_json("get_tree"))
-            if node.get("type") == "con" and node.get("window") is not None
-        }
-    )
+    # Переиспользуем уже полученное дерево: второй IPC-запрос не нужен.
+    # Callback остаётся под lock хранилища, но теперь он только обходит данные.
+    live_ids = {
+        str(node["window"])
+        for node in walk(tree)
+        if node.get("type") == "con" and node.get("window") is not None
+    }
+    prune_window_names(lambda: live_ids)
     return result
 
 
