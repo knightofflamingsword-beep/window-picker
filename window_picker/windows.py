@@ -35,7 +35,10 @@ def list_windows(tree, current):
 
         if node["id"] == current:
             continue
-        if (node.get("window_properties") or {}).get("class") == CLASS:
+        properties = node.get("window_properties") or {}
+        # Не скрываем обычные окна приложений с тем же WM_CLASS general;
+        # наше меню создаётся с обоими значениями, равными CLASS.
+        if properties.get("class") == CLASS and properties.get("instance") == CLASS:
             continue
 
         title = names.get(window_id, node.get("name") or "")
