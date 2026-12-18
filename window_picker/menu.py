@@ -88,6 +88,16 @@ def complete_command(query, name):
     return shlex.join([name, *parts[1:]]) + trailing_whitespace
 
 
+def rename_action(names, shown, sel, rename_text):
+    """Возвращает действие переименования только при изменённом заголовке."""
+    if not shown:
+        return None
+    index = shown[sel]
+    if rename_text == names[index]:
+        return None
+    return ("rename", index, rename_text)
+
+
 def accept(names, shown, sel, query, moved, command_mode):
     """Что вернуть по Enter: индекс окна, argv команды или None."""
     chosen = names[shown[sel]] if shown else None
@@ -184,8 +194,9 @@ def menu(stdscr, title, names, *, command_mode=False, rename_enabled=False):
             key = stdscr.get_wch()
             status = ""
             if key in ("\n", "\r") or key == curses.KEY_ENTER:
-                if shown:
-                    return ("rename", shown[sel], rename_text)
+                action = rename_action(names, shown, sel, rename_text)
+                if action is not None:
+                    return action
                 renaming = False
             elif key == "\x1b":
                 renaming = False

@@ -139,5 +139,8 @@ def _main():
 def main():
     try:
         _main()
+    except KeyboardInterrupt:
+        # Ctrl+C is an ordinary cancellation; curses.wrapper restores the terminal.
+        return
     except I3Error as error:
         notify(str(error))

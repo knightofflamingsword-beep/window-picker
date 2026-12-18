@@ -4,10 +4,22 @@ import unittest
 from window_picker.menu import (
     accept,
     complete_command,
+    rename_action,
     filter_indices,
     text_width,
     truncate_columns,
 )
+
+
+class RenameActionTests(unittest.TestCase):
+    def test_enter_without_editing_does_not_create_custom_name(self):
+        self.assertIsNone(rename_action(["user@pc"], [0], 0, "user@pc"))
+
+    def test_changed_title_returns_rename_action(self):
+        self.assertEqual(
+            rename_action(["user@pc"], [0], 0, "terminal"),
+            ("rename", 0, "terminal"),
+        )
 
 
 class MenuCommandTests(unittest.TestCase):
