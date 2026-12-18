@@ -7,6 +7,7 @@ import time
 from contextlib import contextmanager
 
 from .desktop import notify
+from .i3 import I3Error
 
 
 LOCK_TIMEOUT = 2.0
@@ -96,41 +97,50 @@ def load_window_names():
 
 
 def rename_window(window_id, title):
-    """Изменяет имя под общей блокировкой, не теряя параллельные переименования."""
+    """Изменяет имя под общей блокировкой; битое хранилище создаётся заново."""
+    corrupted = False
     try:
         with _locked_names_file() as path:
-            names = _load_unlocked(path)
+            try:
+                names = _load_unlocked(path)
+            except ValueError:
+                # Повреждённый JSON не должен блокировать переименование.
+                names = {}
+                corrupted = True
+                try:
+                    os.replace(path, f"{path}.corrupt")
+                except OSError:
+                    pass
+
             key = str(window_id)
             if title:
                 names[key] = title
             else:
                 names.pop(key, None)
-            return _save_unlocked(path, names)
+            saved = _save_unlocked(path, names)
     except (OSError, ValueError) as error:
         notify(f"Не удалось сохранить имя окна: {error}")
         return False
 
+    if corrupted:
+        notify("Хранилище имён окон было повреждено; создано заново.")
+    return saved
+
 
 def prune_window_names(get_live_ids):
-    """Удаляет устаревшие имена по свежему снимку i3 под той же блокировкой.
-
-    Функция get_live_ids вызывается уже после получения lock, поэтому параллельное
-    переименование нового окна не будет удалено по старому снимку дерева.
-    Очистка best-effort: read-only конфигурация не мешает открытию меню.
-    """
+    """Удаляет устаревшие записи; best-effort, не мешает открытию меню."""
     try:
         with _locked_names_file() as path:
             names = _load_unlocked(path)
             if not names:
                 return False
-
             live_ids = {str(value) for value in get_live_ids()}
             stale_ids = names.keys() - live_ids
             if not stale_ids:
                 return False
-
             for window_id in stale_ids:
                 names.pop(window_id, None)
             return _save_unlocked(path, names)
-    except (OSError, ValueError):
+    except (OSError, ValueError, I3Error):
+        # Очистка не обязательна: сбой i3/хранилища не должен ронять меню.
         return False
